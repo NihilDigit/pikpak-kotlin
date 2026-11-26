@@ -39,6 +39,15 @@ internal expect fun defaultCdnHttpClient(perHostLimit: Int): HttpClient
  */
 internal expect fun defaultApiHttpClient(perHostLimit: Int = DEFAULT_API_PER_HOST_LIMIT): HttpClient
 
+/**
+ * Builds the HTTP client used for WebSocket upgrades (such as `subsrelay` real-time AI subtitles).
+ *
+ * Kept separate from [defaultApiHttpClient] because WebSocket upgrades require HTTP/1.1
+ * (HTTP/2 does not carry `Upgrade: websocket`) and live for the duration of a video without an
+ * overall request timeout.
+ */
+internal expect fun defaultWebSocketHttpClient(): HttpClient
+
 internal const val DEFAULT_API_PER_HOST_LIMIT = 64
 internal const val API_CONNECT_TIMEOUT_MS = 15_000L
 internal const val API_REQUEST_TIMEOUT_MS = 60_000L

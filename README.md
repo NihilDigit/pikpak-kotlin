@@ -74,7 +74,8 @@ JDK 21, Gradle wrapper included. `./gradlew jvmTest` runs the unit tests and, wi
 
 ## Credit
 
-The HTTP wire format, captcha salt cascade and content hash follow the Go reference implementations [52funny/pikpakcli](https://github.com/52funny/pikpakcli) (endpoints, request and response shapes, captcha signing, OSS upload) and [52funny/pikpakhash](https://github.com/52funny/pikpakhash) (the hash's block-size table). The Xunlei CID sampling and the `/drive/v1/resource/cid` lookup were first seen in [digbug82/PikPak_Enhancement_Master](https://github.com/digbug82/PikPak_Enhancement_Master). All code here is Kotlin; only PikPak's public API behaviour is shared.
+- API details and protocol behaviour reference [52funny/pikpakcli](https://github.com/52funny/pikpakcli), [52funny/pikpakhash](https://github.com/52funny/pikpakhash), [digbug82/PikPak_Enhancement_Master](https://github.com/digbug82/PikPak_Enhancement_Master), and [tonyflux/pkp](https://github.com/tonyflux/pkp).
+- Thanks to [Animeko](https://github.com/open-ani/animeko) and [MediaMP](https://github.com/open-ani/mediamp) in the [open-ani](https://github.com/open-ani) community, where collaborating on KMP media apps and open-source engineering directly informed how this SDK is built and maintained.
 
 ## License
 

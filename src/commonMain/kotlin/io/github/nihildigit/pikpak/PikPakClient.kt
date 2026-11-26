@@ -11,9 +11,12 @@ import io.github.nihildigit.pikpak.internal.PriorityGate
 import io.github.nihildigit.pikpak.internal.TransferScheduler
 import io.github.nihildigit.pikpak.internal.TransportMemoryBudget
 import io.github.nihildigit.pikpak.internal.defaultCdnHttpClient
+import io.github.nihildigit.pikpak.internal.defaultWebSocketHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpSend
 import io.ktor.client.plugins.plugin
+import io.ktor.client.plugins.pluginOrNull
+import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -220,6 +223,25 @@ class PikPakClient(
     internal val apiClient: HttpClient = httpClient ?: HttpEngine.defaultClient()
 
     internal val ownsCdnClient = cdnHttpClient == null && httpClient == null
+
+    @Volatile
+    private var ownsWsClient: Boolean = false
+
+    internal val wsClient: Lazy<HttpClient> = lazy {
+        when {
+            ownsHttpClient -> {
+                ownsWsClient = true
+                defaultWebSocketHttpClient()
+            }
+            apiClient.pluginOrNull(WebSockets) != null -> apiClient
+            else -> {
+                ownsWsClient = true
+                apiClient.config {
+                    install(WebSockets)
+                }
+            }
+        }
+    }
 
     /**
      * Client for signed CDN and OSS URLs.
@@ -648,6 +670,7 @@ class PikPakClient(
         background.cancel()
         if (ownsHttpClient) apiClient.close()
         if (ownsCdnClient && cdn.isInitialized()) cdn.value.close()
+        if (ownsWsClient && wsClient.isInitialized()) wsClient.value.close()
     }
 
     companion object {

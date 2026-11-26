@@ -3,6 +3,7 @@ package io.github.nihildigit.pikpak.internal
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.websocket.WebSockets
 
 internal actual fun defaultCdnHttpClient(perHostLimit: Int): HttpClient = HttpClient(Darwin) {
     engine {
@@ -33,6 +34,16 @@ internal actual fun defaultApiHttpClient(perHostLimit: Int): HttpClient = HttpCl
         connectTimeoutMillis = API_CONNECT_TIMEOUT_MS
         requestTimeoutMillis = API_REQUEST_TIMEOUT_MS
         socketTimeoutMillis = API_SOCKET_TIMEOUT_MS
+    }
+    expectSuccess = false
+}
+
+internal actual fun defaultWebSocketHttpClient(): HttpClient = HttpClient(Darwin) {
+    install(WebSockets)
+    install(HttpTimeout) {
+        connectTimeoutMillis = API_CONNECT_TIMEOUT_MS
+        requestTimeoutMillis = Long.MAX_VALUE
+        socketTimeoutMillis = Long.MAX_VALUE
     }
     expectSuccess = false
 }

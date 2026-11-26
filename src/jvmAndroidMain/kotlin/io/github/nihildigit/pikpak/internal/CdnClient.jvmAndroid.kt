@@ -5,6 +5,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpSend
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.plugin
+import io.ktor.client.plugins.websocket.WebSockets
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.Call
@@ -50,6 +51,40 @@ internal actual fun defaultApiHttpClient(perHostLimit: Int): HttpClient =
     } catch (_: LinkageError) {
         unconfiguredApiClient()
     }
+
+internal actual fun defaultWebSocketHttpClient(): HttpClient =
+    try {
+        okHttpWebSocketClient()
+    } catch (_: LinkageError) {
+        unconfiguredWebSocketClient()
+    }
+
+private fun okHttpWebSocketClient(): HttpClient = HttpClient(OkHttp) {
+    engine {
+        config {
+            protocols(listOf(Protocol.HTTP_1_1))
+            connectionSpecs(RESILIENT_CONNECTION_SPECS)
+            dns(PikPakOkHttpDns)
+        }
+    }
+    install(WebSockets)
+    install(HttpTimeout) {
+        connectTimeoutMillis = API_CONNECT_TIMEOUT_MS
+        requestTimeoutMillis = Long.MAX_VALUE
+        socketTimeoutMillis = Long.MAX_VALUE
+    }
+    expectSuccess = false
+}
+
+private fun unconfiguredWebSocketClient(): HttpClient = HttpClient {
+    install(WebSockets)
+    install(HttpTimeout) {
+        connectTimeoutMillis = API_CONNECT_TIMEOUT_MS
+        requestTimeoutMillis = Long.MAX_VALUE
+        socketTimeoutMillis = Long.MAX_VALUE
+    }
+    expectSuccess = false
+}
 
 private fun okHttpApiClient(perHostLimit: Int): HttpClient {
     val observations = ConcurrentHashMap<String, CallObservation>()
