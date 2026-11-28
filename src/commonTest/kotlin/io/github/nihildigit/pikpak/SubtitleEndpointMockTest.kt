@@ -175,7 +175,7 @@ class SubtitleEndpointMockTest {
     }
 
     @Test
-    fun `start frame, control frame and binary audio frame match subsrelay wire format`() {
+    fun `start frame and control frame and binary audio frame match subsrelay wire format`() {
         val startObj = json.parseToJsonElement(
             buildAiSubtitleStartJson(
                 AiSubtitleStart(
@@ -208,7 +208,7 @@ class SubtitleEndpointMockTest {
     }
 
     @Test
-    fun `parseAiSubtitleServerMessage handles tokens, quota, stop, error and ignores blanks`() {
+    fun `parseAiSubtitleServerMessage handles tokens quota stop error and ignores blanks`() {
         val cueEvent = assertIs<AiSubtitleEvent.Cue>(
             parseAiSubtitleServerMessage(
                 """{"type":"tokens","tokens":[

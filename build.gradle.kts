@@ -13,7 +13,7 @@ plugins {
 }
 
 group = "io.github.nihildigit"
-version = "3.1.1-SNAPSHOT"
+version = "3.1.0"
 
 @OptIn(ExperimentalKotlinGradlePluginApi::class)
 kotlin {
