@@ -38,7 +38,7 @@ cache.openStream().use { stream ->
 ```kotlin
 repositories { mavenCentral() }
 dependencies {
-    implementation("io.github.nihildigit:pikpak-kotlin:3.0.0")
+    implementation("io.github.nihildigit:pikpak-kotlin:3.1.0")
     // Ktor is compileOnly in the SDK, so it never changes the Ktor you pinned: bring the core and one engine.
     implementation("io.ktor:ktor-client-core:<your-ktor-version>")
     implementation("io.ktor:ktor-client-okhttp:<your-ktor-version>")   // or ktor-client-darwin on iOS
@@ -57,6 +57,7 @@ The [project wiki](https://github.com/NihilDigit/pikpak-kotlin/wiki) is the manu
 | [Best Practices](https://github.com/NihilDigit/pikpak-kotlin/wiki/Best-Practices) | What works, learned building a real client, with the reasons |
 | [Playback](https://github.com/NihilDigit/pikpak-kotlin/wiki/Playback) | Demand ownership, tickets, streams, priorities, prefetch, disk caching, transcodes |
 | [Original Link Pools](https://github.com/NihilDigit/pikpak-kotlin/wiki/Original-Link-Pools) | Original-media links, CDN service pools, candidate host rewriting, concurrency modes |
+| [Subtitles](https://github.com/NihilDigit/pikpak-kotlin/wiki/Subtitles) | Cloud subtitle index (`/oracle/subtitle`) and `subsrelay` real-time AI subtitle sessions |
 | [Magnets and Instant Create](https://github.com/NihilDigit/pikpak-kotlin/wiki/Magnets-and-Instant-Create) | The hash path, and what it costs |
 | [Drive Operations](https://github.com/NihilDigit/pikpak-kotlin/wiki/Drive-Operations) | Files, account state flows, trash, stars, search, shares, play history, archives |
 | [Delta Sync](https://github.com/NihilDigit/pikpak-kotlin/wiki/Delta-Sync) | Incremental file-change streams, server watermarks, batch task completion |
