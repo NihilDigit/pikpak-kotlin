@@ -15,15 +15,20 @@ import okhttp3.ConnectionSpec
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.EventListener
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.ResponseBody
 import okhttp3.TlsVersion
+import okio.BufferedSource
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 private val TLS_1_2_FALLBACK: ConnectionSpec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
@@ -175,6 +180,40 @@ internal class CallObservation(
     @Volatile var callEnded: Boolean = false
 }
 
+internal class GuardManagedResponseBody(private val delegate: ResponseBody) : ResponseBody() {
+    private val state = AtomicInteger(UNCLAIMED)
+
+    override fun contentType(): MediaType? = delegate.contentType()
+
+    override fun contentLength(): Long = delegate.contentLength()
+
+    override fun source(): BufferedSource {
+        if (state.compareAndSet(UNCLAIMED, CLAIMED) || state.get() == CLAIMED) {
+            return delegate.source()
+        }
+        throw IOException("OkHttp response was closed before the body was claimed")
+    }
+
+    override fun close() {
+        if (state.compareAndSet(UNCLAIMED, CLOSED_UNCLAIMED) || state.get() == CLAIMED) {
+            delegate.close()
+        }
+    }
+
+    // Once Ktor has the source, only its writer and call-completion cleanup may close it.
+    fun closeIfUnclaimed() {
+        if (state.compareAndSet(UNCLAIMED, CLOSED_UNCLAIMED)) {
+            delegate.close()
+        }
+    }
+
+    private companion object {
+        const val UNCLAIMED = 0
+        const val CLAIMED = 1
+        const val CLOSED_UNCLAIMED = 2
+    }
+}
+
 private fun OkHttpClient.Builder.installCallObservationAndResponseGuard(
     observations: ConcurrentHashMap<String, CallObservation>,
 ) {
@@ -199,17 +238,19 @@ private fun OkHttpClient.Builder.installCallObservationAndResponseGuard(
             chain.call().cancel()
         }
         val response = chain.proceed(cleanRequest)
-        if (guard != null) {
-            val entry = guard.register(
-                closeIdempotent = { response.close() },
-                abortInFlight = { chain.call().cancel() },
-            )
-            obs.guardEntry = entry
-            if (obs.callEnded) {
-                guard.markCompleted(entry)
-            }
+        if (guard == null) {
+            return@addInterceptor response
         }
-        response
+        val body = GuardManagedResponseBody(response.body ?: return@addInterceptor response)
+        val entry = guard.register(
+            closeIdempotent = body::closeIfUnclaimed,
+            abortInFlight = { chain.call().cancel() },
+        )
+        obs.guardEntry = entry
+        if (obs.callEnded) {
+            guard.markCompleted(entry)
+        }
+        response.newBuilder().body(body).build()
     }
 }
 

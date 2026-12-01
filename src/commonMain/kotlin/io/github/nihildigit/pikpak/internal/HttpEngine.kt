@@ -529,8 +529,8 @@ internal class ActiveResponseGuard : AbstractCoroutineContextElement(ActiveRespo
         while (true) {
             val cur = state.value
             if (cur.closed) {
-                runCatching { closeIdempotent() }
                 runCatching { abortInFlight() }
+                runCatching { closeIdempotent() }
                 return entry
             }
             if (state.compareAndSet(cur, cur.copy(entries = cur.entries + entry))) {
@@ -550,10 +550,10 @@ internal class ActiveResponseGuard : AbstractCoroutineContextElement(ActiveRespo
             if (state.compareAndSet(cur, State(closed = true, entries = emptyList()))) {
                 for (i in 0 until cur.entries.size) {
                     val entry = cur.entries[i]
-                    runCatching { entry.closeIdempotent() }
                     if (!entry.completedNormally) {
                         runCatching { entry.abortInFlight() }
                     }
+                    runCatching { entry.closeIdempotent() }
                 }
                 return
             }

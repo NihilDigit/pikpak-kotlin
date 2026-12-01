@@ -1,11 +1,14 @@
 package io.github.nihildigit.pikpak
 
 import com.sun.net.httpserver.HttpServer
+import io.github.nihildigit.pikpak.internal.ActiveResponseGuard
+import io.github.nihildigit.pikpak.internal.GuardManagedResponseBody
 import io.github.nihildigit.pikpak.internal.ReadTelemetry
 import io.github.nihildigit.pikpak.internal.defaultCdnHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.utils.io.readAvailable
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -19,6 +22,7 @@ import java.util.logging.Logger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
@@ -27,9 +31,73 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
+import okio.Buffer
+import okio.BufferedSource
 
 class OkHttpResponseLeakRegressionTest {
+
+    @Test
+    fun `guard aborts a claimed call without closing its source`() {
+        val delegate = TrackedBody()
+        val body = GuardManagedResponseBody(delegate)
+        val guard = ActiveResponseGuard()
+        var cancelled = false
+        guard.register(body::closeIfUnclaimed, abortInFlight = { cancelled = true })
+
+        assertSame(delegate.buffer, body.source())
+        guard.closeAll()
+
+        assertTrue(cancelled)
+        assertEquals(0, delegate.closes)
+        assertEquals(1, delegate.sourceCalls)
+
+        body.close()
+        assertEquals(1, delegate.closes)
+    }
+
+    @Test
+    fun `guard cancels before closing an unclaimed body and a late reader sees failure`() {
+        val actions = mutableListOf<String>()
+        val delegate = TrackedBody(onClose = { actions += "close" })
+        val body = GuardManagedResponseBody(delegate)
+        val guard = ActiveResponseGuard()
+        guard.closeAll()
+        guard.register(body::closeIfUnclaimed, abortInFlight = { actions += "cancel" })
+
+        assertFailsWith<IOException> { body.source() }
+        body.close()
+        body.closeIfUnclaimed()
+
+        assertEquals(listOf("cancel", "close"), actions)
+        assertEquals(0, delegate.sourceCalls)
+        assertEquals(1, delegate.closes)
+    }
+
+    private class TrackedBody(private val onClose: () -> Unit = {}) : ResponseBody() {
+        val buffer = Buffer().writeUtf8("body")
+        var sourceCalls = 0
+            private set
+        var closes = 0
+            private set
+
+        override fun contentType(): MediaType? = null
+
+        override fun contentLength(): Long = buffer.size
+
+        override fun source(): BufferedSource {
+            sourceCalls++
+            return buffer
+        }
+
+        override fun close() {
+            closes++
+            onClose()
+            buffer.close()
+        }
+    }
 
     private class RaceExchange(
         val headersSent: CompletableDeferred<Unit> = CompletableDeferred(),
