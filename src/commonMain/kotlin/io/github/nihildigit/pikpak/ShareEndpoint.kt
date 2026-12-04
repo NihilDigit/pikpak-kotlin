@@ -4,15 +4,25 @@ import io.github.nihildigit.pikpak.internal.buildUrl
 import io.github.nihildigit.pikpak.internal.jsonBody
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.http.HttpMethod
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
 private const val DRIVE = PikPakConstants.DRIVE_BASE
 private const val SHARE_PATH = "/drive/v1/share"
+private const val SHARE_UPDATES_PATH = "/share_updates/v1"
 
 /**
  * Values of `share_status` on [ShareInfo], [ShareFolderPage] and [ShareSummary].
@@ -135,6 +145,108 @@ data class ShareInfo(
      */
     val files: List<FileStat> = emptyList(),
     @SerialName("next_page_token") val nextPageToken: String = "",
+    @SerialName("is_follow") val isFollow: Boolean = false,
+    @SerialName("forbid_follow") val forbidFollow: Boolean = false,
+    @SerialName("last_save_time") val lastSaveTime: String = "",
+    @SerialName("new_ids")
+    @Serializable(with = NullToEmptyStringListSerializer::class)
+    val newIds: List<String> = emptyList(),
+    @SerialName("created_time") val createdTime: String = "",
+)
+
+/** One share followed by this account, as returned by [listFollowedShares]. */
+@Serializable
+data class FollowedShare(
+    @SerialName("share_id") val shareId: String = "",
+    @SerialName("share_name") val shareName: String = "",
+    @SerialName("share_user_name") val shareUserName: String = "",
+    @SerialName("share_status") val shareStatus: String = "",
+    @SerialName("share_status_text") val shareStatusText: String = "",
+    @SerialName("created_time") val createdTime: String = "",
+    @SerialName("follow_time") val followTime: String = "",
+    @SerialName("share_update_time") val shareUpdateTime: String = "",
+    @SerialName("expiration_at") val expirationAt: String = "",
+    @SerialName("expiration_left") val expirationLeft: String = "-1",
+    @SerialName("expiration_left_seconds") val expirationLeftSeconds: String = "-1",
+    @SerialName("share_expire_time") val shareExpireTime: String = "",
+    @SerialName("pass_check") val passCheck: Boolean = true,
+    @SerialName("icon_link") val iconLink: String = "",
+    val thumbnail: String = "",
+) {
+    val isOk: Boolean get() = shareStatus == ShareStatus.OK
+    val shareUrl: String get() = if (shareId.isNotEmpty()) "https://mypikpak.com/s/$shareId" else ""
+}
+
+/** Page of [listFollowedShares]. */
+@Serializable
+data class FollowedShareListPage(
+    val code: Int = 0,
+    val message: String = "",
+    @SerialName("follow_count") val followCount: Int = 0,
+    @SerialName("follow_record")
+    @Serializable(with = NullToEmptyFollowedShareListSerializer::class)
+    val shares: List<FollowedShare> = emptyList(),
+    @SerialName("page_token")
+    @Serializable(with = PageTokenSerializer::class)
+    val nextPageToken: String = "",
+)
+
+/** Result of [followShare]. */
+@Serializable
+data class ShareFollowResult(
+    @SerialName("share_status") val shareStatus: String = "",
+    @SerialName("share_status_text") val shareStatusText: String = "",
+    @SerialName("forbid_follow") val forbidFollow: Boolean = false,
+)
+
+/** Result of [getShareNewTag]. */
+@Serializable
+data class ShareNewTag(
+    @SerialName("share_status") val shareStatus: String = "",
+    @SerialName("share_status_text") val shareStatusText: String = "",
+    @SerialName("forbid_follow") val forbidFollow: Boolean = false,
+    @SerialName("is_follow") val isFollow: Boolean = false,
+    @SerialName("new_ids")
+    @Serializable(with = NullToEmptyStringListSerializer::class)
+    val newIds: List<String> = emptyList(),
+)
+
+/** One entry in [listShareUpdates] or [listShareUpdatesForShare]. */
+@Serializable
+data class ShareUpdateRecord(
+    @SerialName("auto_id") val autoId: Long = 0L,
+    @SerialName("feed_id") val feedId: Long = 0L,
+    @SerialName("record_type") val recordType: String = "",
+    @SerialName("share_id") val shareId: String = "",
+    @SerialName("share_title") val shareTitle: String = "",
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("user_name") val userName: String = "",
+    @SerialName("file_count") val fileCount: Int = 0,
+    @SerialName("file_ids") val fileIds: String = "",
+    @SerialName("file_total_size") val fileTotalSize: Long = 0L,
+    @SerialName("folder_name") val folderName: String = "",
+    @SerialName("folder_path") val folderPath: String = "",
+    @SerialName("has_passcode") val hasPasscode: Boolean = false,
+    @SerialName("pass_check") val passCheck: Boolean = true,
+    @SerialName("status_text") val statusText: String = "",
+    @SerialName("icon_link") val iconLink: String = "",
+    val thumbnail: String = "",
+    @SerialName("thumbnail_file_id") val thumbnailFileId: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+/** Page of [listShareUpdates] or [listShareUpdatesForShare]. */
+@Serializable
+data class ShareUpdateListPage(
+    val code: Int = 0,
+    val message: String = "",
+    @SerialName("update_records")
+    @Serializable(with = NullToEmptyShareUpdateRecordListSerializer::class)
+    val records: List<ShareUpdateRecord> = emptyList(),
+    @SerialName("page_token")
+    @Serializable(with = PageTokenSerializer::class)
+    val nextPageToken: String = "",
 )
 
 @Serializable
@@ -379,6 +491,156 @@ suspend fun PikPakClient.restoreShare(
 }
 
 /**
+ * Lists shares followed by this account (`GET /share_updates/v1/list_follow`).
+ */
+suspend fun PikPakClient.listFollowedShares(
+    pageToken: String = "",
+    pageSize: Int = 20,
+): FollowedShareListPage {
+    require(pageSize > 0) { "pageSize must be positive" }
+    val query = mutableMapOf(
+        "limit" to pageSize.toString(),
+    )
+    if (pageToken.isNotEmpty()) query["page_token"] = pageToken
+    val response = http.request(
+        method = HttpMethod.Get,
+        url = buildUrl(DRIVE, "$SHARE_UPDATES_PATH/list_follow", query),
+        captchaAction = "GET:$SHARE_UPDATES_PATH/list_follow",
+    ) { sendClientId() }
+    val page = json.decodeFromJsonElement(FollowedShareListPage.serializer(), response)
+    if (page.code != 0) {
+        throw PikPakException(
+            errorCode = page.code,
+            errorMessage = page.message.ifEmpty { "share_updates error ${page.code}" },
+        )
+    }
+    return page
+}
+
+/**
+ * Follows a share link (`PUT /drive/v1/share/follow`).
+ * Note that PikPak rejects `POST` with HTTP 501 Method Not Allowed.
+ */
+suspend fun PikPakClient.followShare(
+    shareId: String,
+    passCodeToken: String = "",
+): ShareFollowResult {
+    require(shareId.isNotEmpty()) { "shareId must not be empty" }
+    val body = buildJsonObject {
+        put("share_id", shareId)
+        if (passCodeToken.isNotEmpty()) put("pass_code_token", passCodeToken)
+    }
+    val response = http.request(
+        method = HttpMethod.Put,
+        url = "$DRIVE$SHARE_PATH/follow",
+        captchaAction = "PUT:$SHARE_PATH/follow",
+    ) {
+        sendClientId()
+        jsonBody(json, body)
+    }
+    val result = json.decodeFromJsonElement(ShareFollowResult.serializer(), response)
+    if (result.shareStatus.isNotEmpty() && result.shareStatus != ShareStatus.OK) {
+        throw ShareUnavailableException(shareId, result.shareStatus, result.shareStatusText)
+    }
+    return result
+}
+
+/**
+ * Unfollows a followed share (`PUT /drive/v1/share/unfollow`).
+ * Note that PikPak rejects `POST` with HTTP 501 Method Not Allowed.
+ * Expired or deleted shares still answer HTTP 200 with a non-OK `share_status`,
+ * so only transport and `error_code` errors fail this call.
+ */
+suspend fun PikPakClient.unfollowShare(shareId: String) {
+    require(shareId.isNotEmpty()) { "shareId must not be empty" }
+    val body = buildJsonObject { put("share_id", shareId) }
+    http.request(
+        method = HttpMethod.Put,
+        url = "$DRIVE$SHARE_PATH/unfollow",
+        captchaAction = "PUT:$SHARE_PATH/unfollow",
+    ) {
+        sendClientId()
+        jsonBody(json, body)
+    }
+}
+
+/**
+ * Lightweight follow status and newly added file ids for a share
+ * (`GET /drive/v1/share/new_tag`).
+ */
+suspend fun PikPakClient.getShareNewTag(shareId: String): ShareNewTag {
+    require(shareId.isNotEmpty()) { "shareId must not be empty" }
+    val response = http.request(
+        method = HttpMethod.Get,
+        url = buildUrl(DRIVE, "$SHARE_PATH/new_tag", mapOf("share_id" to shareId)),
+        captchaAction = "GET:$SHARE_PATH/new_tag",
+    ) { sendClientId() }
+    val result = json.decodeFromJsonElement(ShareNewTag.serializer(), response)
+    if (result.shareStatus.isNotEmpty() && result.shareStatus != ShareStatus.OK) {
+        throw ShareUnavailableException(shareId, result.shareStatus, result.shareStatusText)
+    }
+    return result
+}
+
+/**
+ * Lists recent follow and update feed records across followed shares
+ * (`GET /share_updates/v1/review`).
+ */
+suspend fun PikPakClient.listShareUpdates(
+    pageToken: String = "",
+    pageSize: Int = 20,
+): ShareUpdateListPage {
+    require(pageSize > 0) { "pageSize must be positive" }
+    val query = mutableMapOf(
+        "limit" to pageSize.toString(),
+    )
+    if (pageToken.isNotEmpty()) query["page_token"] = pageToken
+    val response = http.request(
+        method = HttpMethod.Get,
+        url = buildUrl(DRIVE, "$SHARE_UPDATES_PATH/review", query),
+        captchaAction = "GET:$SHARE_UPDATES_PATH/review",
+    ) { sendClientId() }
+    val page = json.decodeFromJsonElement(ShareUpdateListPage.serializer(), response)
+    if (page.code != 0) {
+        throw PikPakException(
+            errorCode = page.code,
+            errorMessage = page.message.ifEmpty { "share_updates error ${page.code}" },
+        )
+    }
+    return page
+}
+
+/**
+ * Lists update records for one followed share (`GET /share_updates/v1/review/all`).
+ */
+suspend fun PikPakClient.listShareUpdatesForShare(
+    shareId: String,
+    pageToken: String = "",
+    pageSize: Int = 20,
+): ShareUpdateListPage {
+    require(shareId.isNotEmpty()) { "shareId must not be empty" }
+    require(pageSize > 0) { "pageSize must be positive" }
+    val query = mutableMapOf(
+        "share_id" to shareId,
+        "limit" to pageSize.toString(),
+    )
+    if (pageToken.isNotEmpty()) query["page_token"] = pageToken
+    val response = http.request(
+        method = HttpMethod.Get,
+        url = buildUrl(DRIVE, "$SHARE_UPDATES_PATH/review/all", query),
+        captchaAction = "GET:$SHARE_UPDATES_PATH/review/all",
+    ) { sendClientId() }
+    val page = json.decodeFromJsonElement(ShareUpdateListPage.serializer(), response)
+    if (page.code != 0) {
+        throw PikPakException(
+            errorCode = page.code,
+            errorMessage = page.message.ifEmpty { "share_updates error ${page.code}" },
+        )
+    }
+    return page
+}
+
+/**
  * The share id in a share link: `https://mypikpak.com/s/<shareId>`, with or
  * without a trailing folder segment, query or fragment. Null for anything
  * else. [FileStat.params] carries the same link as `url` on files restored
@@ -406,3 +668,26 @@ private const val SHARE_PAGE_SIZE = "100"
 private fun HttpRequestBuilder.sendClientId() {
     headers.set("X-Client-Id", PikPakConstants.CLIENT_ID)
 }
+
+internal object PageTokenSerializer : JsonTransformingSerializer<String>(String.serializer()) {
+    override fun transformDeserialize(element: JsonElement): JsonElement {
+        if (element is JsonNull) return JsonPrimitive("")
+        val content = (element as? JsonPrimitive)?.contentOrNull.orEmpty()
+        return JsonPrimitive(if (content == "0") "" else content)
+    }
+}
+
+internal abstract class NullToEmptyListSerializer<T>(
+    elementSerializer: KSerializer<T>,
+) : JsonTransformingSerializer<List<T>>(ListSerializer(elementSerializer)) {
+    override fun transformDeserialize(element: JsonElement): JsonElement =
+        if (element is JsonNull) JsonArray(emptyList()) else element
+}
+
+internal object NullToEmptyStringListSerializer : NullToEmptyListSerializer<String>(String.serializer())
+
+internal object NullToEmptyFollowedShareListSerializer :
+    NullToEmptyListSerializer<FollowedShare>(FollowedShare.serializer())
+
+internal object NullToEmptyShareUpdateRecordListSerializer :
+    NullToEmptyListSerializer<ShareUpdateRecord>(ShareUpdateRecord.serializer())

@@ -156,6 +156,189 @@ class ShareEndpointMockTest {
         assertNull(shareIdFromUrl("https://example.com/s/VOab_c"))
     }
 
+    @Test
+    fun `followed shares list decodes follow_record and numeric page_token`() = runBlocking {
+        val client = client { path, _ ->
+            if (path.endsWith("/share_updates/v1/list_follow")) respondJson(
+                """{"code":0,"message":"ok","follow_count":2,"page_token":0,"follow_record":[
+                   {"share_id":"S1","share_name":"Pack A","share_user_name":"u**1","share_status":"OK","share_status_text":"",
+                    "follow_time":"2026-10-19T12:36:52+08:00","share_update_time":"2026-10-20T08:00:00+08:00","expiration_at":"-1","pass_check":true}]}""",
+            ) else respond("", HttpStatusCode.NotFound)
+        }
+        try {
+            val page = client.listFollowedShares(pageToken = "10", pageSize = 20)
+            assertEquals(2, page.followCount)
+            assertEquals("", page.nextPageToken)
+            assertEquals(1, page.shares.size)
+            val item = page.shares.single()
+            assertEquals("S1", item.shareId)
+            assertEquals("Pack A", item.shareName)
+            assertEquals("https://mypikpak.com/s/S1", item.shareUrl)
+            assertEquals("", item.shareExpireTime)
+            assertTrue(item.isOk)
+            assertEquals("10", requests.last().url.parameters["page_token"])
+            assertEquals(PikPakConstants.CLIENT_ID, requests.last().headers["X-Client-Id"])
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `follow and unfollow use PUT and new_tag decodes follow state`() = runBlocking {
+        val client = client { path, _ ->
+            when {
+                path.endsWith("/share/follow") -> respondJson("""{"share_status":"OK","forbid_follow":false}""")
+                path.endsWith("/share/unfollow") -> respondJson("""{"share_status":"OK"}""")
+                path.endsWith("/share/new_tag") -> respondJson("""{"share_status":"OK","forbid_follow":false,"is_follow":true,"new_ids":["F9"]}""")
+                path.endsWith("/share_updates/v1/review/all") -> respondJson("""{"code":0,"message":"ok","page_token":0,"update_records":null}""")
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        }
+        try {
+            val followRes = client.followShare("S1", passCodeToken = "TOK")
+            assertEquals(ShareStatus.OK, followRes.shareStatus)
+            assertEquals(io.ktor.http.HttpMethod.Put, requests.last().method)
+            assertEquals("TOK", bodyOf("/share/follow")["pass_code_token"]!!.jsonPrimitive.content)
+
+            client.unfollowShare("S1")
+            assertEquals(io.ktor.http.HttpMethod.Put, requests.last().method)
+            assertEquals("S1", bodyOf("/share/unfollow")["share_id"]!!.jsonPrimitive.content)
+
+            val tag = client.getShareNewTag("S1")
+            assertTrue(tag.isFollow)
+            assertEquals(listOf("F9"), tag.newIds)
+
+            val updates = client.listShareUpdatesForShare("S1")
+            assertTrue(updates.records.isEmpty())
+            assertEquals("", updates.nextPageToken)
+            assertNull(requests.last().url.parameters["page_token"])
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `unfollowing a deleted share succeeds without ShareUnavailableException`() = runBlocking {
+        val client = client { path, _ ->
+            if (path.endsWith("/share/unfollow")) {
+                respondJson("""{"share_status":"DELETED","share_status_text":"Share cancelled"}""")
+            } else respond("", HttpStatusCode.NotFound)
+        }
+        try {
+            client.unfollowShare("S_DEAD")
+            assertEquals("S_DEAD", bodyOf("/share/unfollow")["share_id"]!!.jsonPrimitive.content)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `followShare and getShareNewTag throw ShareUnavailableException on non-OK status`() = runBlocking {
+        val client = client { path, _ ->
+            when {
+                path.endsWith("/share/follow") -> respondJson("""{"share_status":"EXPIRED","share_status_text":"Expired"}""")
+                path.endsWith("/share/new_tag") -> respondJson("""{"share_status":"DELETED","share_status_text":"Deleted"}""")
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        }
+        try {
+            val followErr = assertFailsWith<ShareUnavailableException> { client.followShare("S1") }
+            assertEquals(ShareStatus.EXPIRED, followErr.status)
+
+            val tagErr = assertFailsWith<ShareUnavailableException> { client.getShareNewTag("S1") }
+            assertEquals(ShareStatus.DELETED, tagErr.status)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `null new_ids decodes as empty list on ShareInfo and ShareNewTag`() = runBlocking {
+        val client = client { path, _ ->
+            when {
+                path.endsWith("/drive/v1/share") -> respondJson(
+                    """{"share_status":"OK","pass_code_token":"T","title":"pack","files":[],"new_ids":null}""",
+                )
+                path.endsWith("/share/new_tag") -> respondJson(
+                    """{"share_status":"OK","forbid_follow":false,"is_follow":true,"new_ids":null}""",
+                )
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        }
+        try {
+            val info = client.getShareInfo("S1")
+            assertTrue(info.newIds.isEmpty())
+
+            val tag = client.getShareNewTag("S1")
+            assertTrue(tag.newIds.isEmpty())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `share updates and followed shares handle non-zero numeric page_token null lists and empty page_token param`() = runBlocking {
+        val client = client { path, _ ->
+            when {
+                path.endsWith("/share_updates/v1/list_follow") -> respondJson(
+                    """{"code":0,"message":"ok","follow_count":0,"page_token":42,"follow_record":null}""",
+                )
+                path.endsWith("/share_updates/v1/review") -> respondJson(
+                    """{"code":0,"message":"ok","page_token":108,"update_records":[
+                       {"auto_id":7,"feed_id":9,"record_type":"UPDATE","share_id":"S2","share_title":"Pack B","file_count":3}]}""",
+                )
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        }
+        try {
+            val followed = client.listFollowedShares()
+            assertTrue(followed.shares.isEmpty())
+            assertEquals("42", followed.nextPageToken)
+            assertNull(requests.last().url.parameters["page_token"])
+
+            val updates = client.listShareUpdates()
+            assertEquals("108", updates.nextPageToken)
+            assertEquals(1, updates.records.size)
+            assertEquals("S2", updates.records.single().shareId)
+            assertEquals("Pack B", updates.records.single().shareTitle)
+            assertNull(requests.last().url.parameters["page_token"])
+
+            assertFailsWith<IllegalArgumentException> { client.listFollowedShares(pageSize = 0) }
+            assertFailsWith<IllegalArgumentException> { client.listShareUpdates(pageSize = 0) }
+            assertFailsWith<IllegalArgumentException> { client.listShareUpdatesForShare("S2", pageSize = -1) }
+            Unit
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `share_updates endpoints throw PikPakException when code is non-zero`() = runBlocking {
+        val client = client { path, _ ->
+            when {
+                path.endsWith("/share_updates/v1/list_follow") -> respondJson("""{"code":401,"message":"unauthorized"}""")
+                path.endsWith("/share_updates/v1/review") -> respondJson("""{"code":500,"message":""}""")
+                path.endsWith("/share_updates/v1/review/all") -> respondJson("""{"code":404,"message":"not found"}""")
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        }
+        try {
+            val e1 = assertFailsWith<PikPakException> { client.listFollowedShares() }
+            assertEquals(401, e1.errorCode)
+            assertEquals("unauthorized", e1.errorMessage)
+
+            val e2 = assertFailsWith<PikPakException> { client.listShareUpdates() }
+            assertEquals(500, e2.errorCode)
+            assertEquals("share_updates error 500", e2.errorMessage)
+
+            val e3 = assertFailsWith<PikPakException> { client.listShareUpdatesForShare("S1") }
+            assertEquals(404, e3.errorCode)
+            assertEquals("not found", e3.errorMessage)
+        } finally {
+            client.close()
+        }
+    }
+
     private fun bodyOf(pathSuffix: String): JsonObject {
         val request = requests.last { it.url.encodedPath.endsWith(pathSuffix) }
         return Json.parseToJsonElement((request.body as TextContent).text).jsonObject
